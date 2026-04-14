@@ -7,18 +7,37 @@ math.config({ number: "BigNumber", precision: 14 });
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function esc(text: string): string {
-  return text.replace(/[_*[\]()~`>#+\-=|{}.!]/g, "\\$&");
+function h(text: string): string {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function b(text: string): string {
+  return `<b>${h(text)}</b>`;
+}
+
+function code(text: string): string {
+  return `<code>${h(text)}</code>`;
 }
 
 function fmt(n: number): string {
   if (n === 0) return "0";
   if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(4)}B`;
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(4)}M`;
-  if (n >= 1_000) return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  if (n >= 1_000)
+    return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
   if (n >= 1) return n.toFixed(6);
-  if (n >= 0.0001) return n.toFixed(8);
+  if (n >= 0.000_001) return n.toFixed(8);
   return n.toFixed(10);
+}
+
+function fmtFiat(n: number, decimals = 2): string {
+  return n.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
 }
 
 // ─── Coin map ─────────────────────────────────────────────────────────────────
@@ -65,34 +84,32 @@ const COIN_IDS: Record<string, string> = {
 };
 
 function resolveCoin(raw: string): string | null {
-  const key = raw.toLowerCase().trim();
-  return COIN_IDS[key] ?? null;
+  return COIN_IDS[raw.toLowerCase().trim()] ?? null;
 }
 
-// ─── Fetch USD prices for multiple coins ─────────────────────────────────────
+// ─── Fetch USD prices ─────────────────────────────────────────────────────────
 
 async function fetchUsdPrices(
   ids: string[]
 ): Promise<Record<string, number> | null> {
   try {
-    const joined = ids.join(",");
     const res = await fetch(
-      `https://api.coingecko.com/api/v3/simple/price?ids=${joined}&vs_currencies=usd`,
+      `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(",")}&vs_currencies=usd`,
       { signal: AbortSignal.timeout(8000) }
     );
     if (!res.ok) return null;
     const data = (await res.json()) as Record<string, { usd: number }>;
-    const result: Record<string, number> = {};
+    const out: Record<string, number> = {};
     for (const id of ids) {
-      if (data[id]?.usd) result[id] = data[id].usd;
+      if (data[id]?.usd) out[id] = data[id].usd;
     }
-    return result;
+    return out;
   } catch {
     return null;
   }
 }
 
-// ─── Fiat Exchange Rates ─────────────────────────────────────────────────────
+// ─── Fiat Exchange Rates ──────────────────────────────────────────────────────
 
 interface FiatRates {
   EGP: number;
@@ -102,10 +119,9 @@ interface FiatRates {
 
 async function fetchFiatRates(): Promise<FiatRates | null> {
   try {
-    const res = await fetch(
-      "https://open.er-api.com/v6/latest/USD",
-      { signal: AbortSignal.timeout(8000) }
-    );
+    const res = await fetch("https://open.er-api.com/v6/latest/USD", {
+      signal: AbortSignal.timeout(8000),
+    });
     if (!res.ok) return null;
     const data = (await res.json()) as { rates: Record<string, number> };
     const r = data.rates;
@@ -116,21 +132,13 @@ async function fetchFiatRates(): Promise<FiatRates | null> {
   }
 }
 
-function fmtFiat(n: number, decimals = 2): string {
-  return n.toLocaleString("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-}
+// ─── Crypto → Fiat Price ──────────────────────────────────────────────────────
 
-// ─── Crypto → Fiat Price ─────────────────────────────────────────────────────
-
-// Pattern: "5 usdt" / "0.5 btc" / "100 eth"
 const FIAT_PRICE_RE = /^([\d.,]+)\s+([a-zA-Z]+)$/i;
 
 async function cryptoToFiat(amount: number, coinRaw: string): Promise<string> {
   const coinId = resolveCoin(coinRaw);
-  if (!coinId) return "";          // not a known coin → fall through
+  if (!coinId) return ""; // unknown coin → fall through
 
   const [prices, fiat] = await Promise.all([
     fetchUsdPrices([coinId]),
@@ -138,39 +146,36 @@ async function cryptoToFiat(amount: number, coinRaw: string): Promise<string> {
   ]);
 
   if (!prices || !prices[coinId]) {
-    return `⚠️ لم أجد سعر \`${esc(coinRaw.toUpperCase())}\`\\. حاول مرة أخرى\\.`;
+    return `⚠️ ${b("لم أجد سعر")} ${code(coinRaw.toUpperCase())}. حاول مرة أخرى.`;
   }
 
   const usdPrice = prices[coinId]!;
   const totalUsd = amount * usdPrice;
   const sym = coinRaw.toUpperCase();
-  const amtStr = esc(fmt(amount));
 
-  let rows =
-    `💵 *دولار أمريكي:* \`$${esc(fmtFiat(totalUsd))}\`\n`;
+  let rows = `💵 ${b("دولار أمريكي:")} ${code("$" + fmtFiat(totalUsd))}\n`;
 
   if (fiat) {
     rows +=
-      `🇪🇬 *جنيه مصري:* \`${esc(fmtFiat(totalUsd * fiat.EGP))} EGP\`\n` +
-      `🇮🇶 *دينار عراقي:* \`${esc(fmtFiat(totalUsd * fiat.IQD, 0))} IQD\`\n` +
-      `🇮🇱 *شيكل إسرائيلي:* \`${esc(fmtFiat(totalUsd * fiat.ILS))} ILS\`\n`;
+      `🇪🇬 ${b("جنيه مصري:")} ${code(fmtFiat(totalUsd * fiat.EGP) + " EGP")}\n` +
+      `🇮🇶 ${b("دينار عراقي:")} ${code(fmtFiat(totalUsd * fiat.IQD, 0) + " IQD")}\n` +
+      `🇮🇱 ${b("شيكل إسرائيلي:")} ${code(fmtFiat(totalUsd * fiat.ILS) + " ILS")}\n`;
   } else {
-    rows += `⚠️ _تعذّر جلب أسعار العملات المحلية_\n`;
+    rows += `⚠️ <i>تعذّر جلب أسعار العملات المحلية</i>\n`;
   }
 
   return (
-    `💰 *سعر ${esc(amtStr)} ${esc(sym)}*\n` +
+    `💰 ${b("سعر " + fmt(amount) + " " + sym)}\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
     rows +
     `━━━━━━━━━━━━━━━━━━\n` +
-    `📌 سعر ${esc(sym)}: \`$${esc(fmt(usdPrice))}\`\n` +
-    `🕐 _CoinGecko · open\\.er\\-api\\.com_`
+    `📌 سعر ${sym}: ${code("$" + fmt(usdPrice))}\n` +
+    `🕐 <i>CoinGecko · open.er-api.com</i>`
   );
 }
 
-// ─── Crypto Conversion ───────────────────────────────────────────────────────
+// ─── Crypto → Crypto Conversion ───────────────────────────────────────────────
 
-// Pattern: "5 usdt to ltc" / "0.5 btc to eth" / "100 sol to usdt"
 const CONVERT_RE =
   /^([\d.,]+)\s+([a-zA-Z]+)\s+(?:to|إلى|ل)\s+([a-zA-Z]+)$/i;
 
@@ -182,56 +187,45 @@ async function convertCrypto(
   const fromId = resolveCoin(fromRaw);
   const toId = resolveCoin(toRaw);
 
-  if (!fromId) {
-    return `⚠️ *عملة غير معروفة:* \`${esc(fromRaw.toUpperCase())}\`\nتحقق من الرمز وأعد المحاولة\\.`;
-  }
-  if (!toId) {
-    return `⚠️ *عملة غير معروفة:* \`${esc(toRaw.toUpperCase())}\`\nتحقق من الرمز وأعد المحاولة\\.`;
-  }
+  if (!fromId)
+    return `⚠️ ${b("عملة غير معروفة:")} ${code(fromRaw.toUpperCase())}`;
+  if (!toId)
+    return `⚠️ ${b("عملة غير معروفة:")} ${code(toRaw.toUpperCase())}`;
 
   const prices = await fetchUsdPrices(
     fromId === toId ? [fromId] : [fromId, toId]
   );
 
-  if (!prices) {
-    return "⚠️ تعذّر الاتصال بخادم الأسعار\\. حاول مرة أخرى بعد لحظات\\.";
-  }
+  if (!prices)
+    return "⚠️ تعذّر الاتصال بخادم الأسعار. حاول مرة أخرى بعد لحظات.";
 
   const priceFrom = prices[fromId];
   const priceTo = prices[toId];
 
-  if (!priceFrom) {
-    return `⚠️ لم يتم العثور على سعر \`${esc(fromRaw.toUpperCase())}\`\\.`;
-  }
-  if (!priceTo) {
-    return `⚠️ لم يتم العثور على سعر \`${esc(toRaw.toUpperCase())}\`\\.`;
-  }
+  if (!priceFrom)
+    return `⚠️ لم يتم العثور على سعر ${code(fromRaw.toUpperCase())}`;
+  if (!priceTo)
+    return `⚠️ لم يتم العثور على سعر ${code(toRaw.toUpperCase())}`;
 
   const amountUsd = amount * priceFrom;
   const result = amountUsd / priceTo;
-
   const fromSym = fromRaw.toUpperCase();
   const toSym = toRaw.toUpperCase();
-  const amountStr = esc(fmt(amount));
-  const resultStr = esc(fmt(result));
-  const usdStr = esc(fmt(amountUsd));
-  const fromPriceStr = esc(fmt(priceFrom));
-  const toPriceStr = esc(fmt(priceTo));
 
   return (
-    `💱 *تحويل العملات الرقمية*\n` +
+    `💱 ${b("تحويل العملات الرقمية")}\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
-    `🔄 \`${amountStr} ${esc(fromSym)}\` ← → \`${resultStr} ${esc(toSym)}\`\n` +
+    `🔄 ${code(fmt(amount) + " " + fromSym)} ← → ${code(fmt(result) + " " + toSym)}\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
-    `💵 القيمة بالدولار: \`$${usdStr}\`\n` +
-    `📌 سعر ${esc(fromSym)}: \`$${fromPriceStr}\`\n` +
-    `📌 سعر ${esc(toSym)}: \`$${toPriceStr}\`\n` +
+    `💵 القيمة بالدولار: ${code("$" + fmt(amountUsd))}\n` +
+    `📌 سعر ${fromSym}: ${code("$" + fmt(priceFrom))}\n` +
+    `📌 سعر ${toSym}: ${code("$" + fmt(priceTo))}\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
-    `🕐 _الأسعار من CoinGecko_`
+    `🕐 <i>الأسعار من CoinGecko</i>`
   );
 }
 
-// ─── Calculator ──────────────────────────────────────────────────────────────
+// ─── Calculator ───────────────────────────────────────────────────────────────
 
 const MATH_RE = /^[\d+\-*/().^%\s,]+$/;
 
@@ -241,58 +235,55 @@ function calculate(expression: string): string | null {
   try {
     const result = math.evaluate(clean);
     if (result === undefined || result === null) return null;
-    const formatted = esc(math.format(result, { precision: 10 }));
-    const cleanExpr = esc(clean);
+    const formatted = math.format(result, { precision: 10 });
     return (
-      `🧮 *نتيجة الحساب*\n` +
+      `🧮 ${b("نتيجة الحساب")}\n` +
       `━━━━━━━━━━━━━━━━\n` +
-      `📝 العملية: \`${cleanExpr}\`\n` +
-      `✅ النتيجة: *${formatted}*`
+      `📝 العملية: ${code(clean)}\n` +
+      `✅ النتيجة: ${b(formatted)}`
     );
   } catch {
     return null;
   }
 }
 
-// ─── Messages ─────────────────────────────────────────────────────────────────
+// ─── Static messages ──────────────────────────────────────────────────────────
 
 const WELCOME_MSG =
-  `👋 *أهلاً\\! أنا بوت الحاسبة والعملات الرقمية* 🤖\n` +
+  `👋 ${b("أهلاً! أنا بوت الحاسبة والعملات الرقمية")} 🤖\n` +
   `━━━━━━━━━━━━━━━━━━\n\n` +
-  `💰 *سعر العملة بـ ج\\.م · دينار · شيكل*\n` +
-  `\`5 usdt\`  أو  \`0\\.5 btc\`  أو  \`100 eth\`\n\n` +
-  `💱 *تحويل بين العملات الرقمية*\n` +
-  `\`5 usdt to ltc\`\n` +
-  `\`0\\.5 btc to eth\`\n\n` +
-  `🧮 *حاسبة رياضية*\n` +
-  `\`250 \\* 4 \\+ 100\`  أو  \`sqrt\\(144\\)\`\n\n` +
+  `💰 ${b("سعر العملة بـ ج.م · دينار · شيكل")}\n` +
+  `${code("5 usdt")}  أو  ${code("0.5 btc")}  أو  ${code("100 eth")}\n\n` +
+  `💱 ${b("تحويل بين العملات الرقمية")}\n` +
+  `${code("5 usdt to ltc")}\n` +
+  `${code("0.5 btc to eth")}\n\n` +
+  `🧮 ${b("حاسبة رياضية")}\n` +
+  `${code("250 * 4 + 100")}  أو  ${code("sqrt(144)")}\n\n` +
   `━━━━━━━━━━━━━━━━━━\n` +
   `📋 /help لقائمة العملات المدعومة`;
 
 const HELP_MSG =
-  `📋 *دليل الاستخدام*\n` +
+  `📋 ${b("دليل الاستخدام")}\n` +
   `━━━━━━━━━━━━━━━━━━\n\n` +
-  `💰 *سعر عملة رقمية — اكتب مباشرة:*\n` +
-  `\`5 usdt\` → السعر بالدولار والجنيه والدينار والشيكل\n` +
-  `\`0\\.5 btc\`\n` +
-  `\`100 eth\`\n` +
-  `\`1000 sol\`\n\n` +
-  `💱 *تحويل بين العملات — اكتب مباشرة:*\n` +
-  `\`5 usdt to ltc\`\n` +
-  `\`0\\.5 btc to eth\`\n` +
-  `\`100 sol to usdt\`\n` +
-  `\`1000 usdc to bnb\`\n\n` +
-  `🧮 *الحاسبة — اكتب مباشرة:*\n` +
-  `\`100 \\* 5 \\+ 20\`\n` +
-  `\`sqrt\\(256\\)\`  →  الجذر التربيعي\n` +
-  `\`2 \\^ 10\`  →  الأسس\n\n` +
-  `🪙 *العملات المدعومة:*\n` +
+  `💰 ${b("سعر عملة — اكتب مباشرة:")}\n` +
+  `${code("5 usdt")} → السعر بالدولار والجنيه والدينار والشيكل\n` +
+  `${code("0.5 btc")}\n` +
+  `${code("100 eth")}\n\n` +
+  `💱 ${b("تحويل بين العملات — اكتب مباشرة:")}\n` +
+  `${code("5 usdt to ltc")}\n` +
+  `${code("0.5 btc to eth")}\n` +
+  `${code("100 sol to usdt")}\n\n` +
+  `🧮 ${b("الحاسبة — اكتب مباشرة:")}\n` +
+  `${code("100 * 5 + 20")}\n` +
+  `${code("sqrt(256)")}  →  الجذر التربيعي\n` +
+  `${code("2 ^ 10")}  →  الأسس\n\n` +
+  `🪙 ${b("العملات المدعومة:")}\n` +
   `BTC · ETH · BNB · SOL · ADA · XRP\n` +
   `DOGE · DOT · MATIC · AVAX · LINK · LTC\n` +
   `SHIB · UNI · ATOM · TRX · TON · NEAR\n` +
   `USDT · USDC · BUSD · DAI · ARB · OP\n\n` +
   `━━━━━━━━━━━━━━━━━━\n` +
-  `💡 يعمل في المحادثات الخاصة والمجموعات بدون أوامر\\.`;
+  `💡 يعمل في المحادثات الخاصة والمجموعات بدون أوامر.`;
 
 // ─── Bot Entry ────────────────────────────────────────────────────────────────
 
@@ -309,7 +300,7 @@ export function startBot(): void {
   const send = (chatId: number, text: string) =>
     bot
       .sendMessage(chatId, text, {
-        parse_mode: "MarkdownV2",
+        parse_mode: "HTML",
         disable_web_page_preview: true,
       } as Parameters<typeof bot.sendMessage>[2])
       .catch((err: unknown) =>
@@ -323,20 +314,19 @@ export function startBot(): void {
     const text = msg.text?.trim();
     if (!text || text.startsWith("/")) return;
 
-    // 1. Try crypto conversion: "5 usdt to ltc"
+    // 1. Crypto conversion: "5 usdt to ltc"
     const convMatch = text.match(CONVERT_RE);
     if (convMatch) {
       const amount = parseFloat(convMatch[1]!.replace(",", "."));
       const from = convMatch[2]!;
       const to = convMatch[3]!;
       if (!isNaN(amount) && amount > 0) {
-        const reply = await convertCrypto(amount, from, to);
-        await send(msg.chat.id, reply);
+        await send(msg.chat.id, await convertCrypto(amount, from, to));
         return;
       }
     }
 
-    // 2. Try single crypto → fiat: "5 usdt" / "0.5 btc"
+    // 2. Single crypto → fiat: "5 usdt"
     const fiatMatch = text.match(FIAT_PRICE_RE);
     if (fiatMatch) {
       const amount = parseFloat(fiatMatch[1]!.replace(",", "."));
@@ -350,24 +340,24 @@ export function startBot(): void {
       }
     }
 
-    // 3. Try math calculation
+    // 3. Math calculation
     const calcResult = calculate(text);
     if (calcResult) {
       await send(msg.chat.id, calcResult);
       return;
     }
 
-    // 4. In groups: stay silent for unrecognized messages
+    // 4. Groups: stay silent
     if (msg.chat.type !== "private") return;
 
-    // 5. In private: show hint
+    // 5. Private: hint
     await send(
       msg.chat.id,
-      `❓ *لم أفهم رسالتك*\n\n` +
+      `❓ ${b("لم أفهم رسالتك")}\n\n` +
         `جرب:\n` +
-        `💰 سعر: \`5 usdt\` أو \`0\\.5 btc\`\n` +
-        `💱 تحويل: \`5 usdt to ltc\`\n` +
-        `🧮 حساب: \`250 \\* 4 \\+ 100\`\n\n` +
+        `💰 سعر: ${code("5 usdt")} أو ${code("0.5 btc")}\n` +
+        `💱 تحويل: ${code("5 usdt to ltc")}\n` +
+        `🧮 حساب: ${code("250 * 4 + 100")}\n\n` +
         `/help لمزيد من الأمثلة`
     );
   });
