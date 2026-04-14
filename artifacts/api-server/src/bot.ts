@@ -92,6 +92,82 @@ async function fetchUsdPrices(
   }
 }
 
+// ─── Fiat Exchange Rates ─────────────────────────────────────────────────────
+
+interface FiatRates {
+  EGP: number;
+  IQD: number;
+  ILS: number;
+}
+
+async function fetchFiatRates(): Promise<FiatRates | null> {
+  try {
+    const res = await fetch(
+      "https://open.er-api.com/v6/latest/USD",
+      { signal: AbortSignal.timeout(8000) }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { rates: Record<string, number> };
+    const r = data.rates;
+    if (!r["EGP"] || !r["IQD"] || !r["ILS"]) return null;
+    return { EGP: r["EGP"], IQD: r["IQD"], ILS: r["ILS"] };
+  } catch {
+    return null;
+  }
+}
+
+function fmtFiat(n: number, decimals = 2): string {
+  return n.toLocaleString("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+}
+
+// ─── Crypto → Fiat Price ─────────────────────────────────────────────────────
+
+// Pattern: "5 usdt" / "0.5 btc" / "100 eth"
+const FIAT_PRICE_RE = /^([\d.,]+)\s+([a-zA-Z]+)$/i;
+
+async function cryptoToFiat(amount: number, coinRaw: string): Promise<string> {
+  const coinId = resolveCoin(coinRaw);
+  if (!coinId) return "";          // not a known coin → fall through
+
+  const [prices, fiat] = await Promise.all([
+    fetchUsdPrices([coinId]),
+    fetchFiatRates(),
+  ]);
+
+  if (!prices || !prices[coinId]) {
+    return `⚠️ لم أجد سعر \`${esc(coinRaw.toUpperCase())}\`\\. حاول مرة أخرى\\.`;
+  }
+
+  const usdPrice = prices[coinId]!;
+  const totalUsd = amount * usdPrice;
+  const sym = coinRaw.toUpperCase();
+  const amtStr = esc(fmt(amount));
+
+  let rows =
+    `💵 *دولار أمريكي:* \`$${esc(fmtFiat(totalUsd))}\`\n`;
+
+  if (fiat) {
+    rows +=
+      `🇪🇬 *جنيه مصري:* \`${esc(fmtFiat(totalUsd * fiat.EGP))} EGP\`\n` +
+      `🇮🇶 *دينار عراقي:* \`${esc(fmtFiat(totalUsd * fiat.IQD, 0))} IQD\`\n` +
+      `🇮🇱 *شيكل إسرائيلي:* \`${esc(fmtFiat(totalUsd * fiat.ILS))} ILS\`\n`;
+  } else {
+    rows += `⚠️ _تعذّر جلب أسعار العملات المحلية_\n`;
+  }
+
+  return (
+    `💰 *سعر ${esc(amtStr)} ${esc(sym)}*\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    rows +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `📌 سعر ${esc(sym)}: \`$${esc(fmt(usdPrice))}\`\n` +
+    `🕐 _CoinGecko · open\\.er\\-api\\.com_`
+  );
+}
+
 // ─── Crypto Conversion ───────────────────────────────────────────────────────
 
 // Pattern: "5 usdt to ltc" / "0.5 btc to eth" / "100 sol to usdt"
@@ -183,30 +259,33 @@ function calculate(expression: string): string | null {
 const WELCOME_MSG =
   `👋 *أهلاً\\! أنا بوت الحاسبة والعملات الرقمية* 🤖\n` +
   `━━━━━━━━━━━━━━━━━━\n\n` +
-  `🧮 *حاسبة رياضية*\n` +
-  `فقط اكتب العملية مباشرة:\n` +
-  `\`250 \\* 4 \\+ 100\`\n\n` +
-  `💱 *تحويل العملات الرقمية*\n` +
-  `اكتب بهذا الشكل:\n` +
+  `💰 *سعر العملة بـ ج\\.م · دينار · شيكل*\n` +
+  `\`5 usdt\`  أو  \`0\\.5 btc\`  أو  \`100 eth\`\n\n` +
+  `💱 *تحويل بين العملات الرقمية*\n` +
   `\`5 usdt to ltc\`\n` +
-  `\`0\\.5 btc to eth\`\n` +
-  `\`100 sol to usdt\`\n\n` +
+  `\`0\\.5 btc to eth\`\n\n` +
+  `🧮 *حاسبة رياضية*\n` +
+  `\`250 \\* 4 \\+ 100\`  أو  \`sqrt\\(144\\)\`\n\n` +
   `━━━━━━━━━━━━━━━━━━\n` +
   `📋 /help لقائمة العملات المدعومة`;
 
 const HELP_MSG =
   `📋 *دليل الاستخدام*\n` +
   `━━━━━━━━━━━━━━━━━━\n\n` +
-  `🧮 *الحاسبة — اكتب مباشرة:*\n` +
-  `\`100 \\* 5 \\+ 20\`\n` +
-  `\`sqrt\\(256\\)\`  →  الجذر التربيعي\n` +
-  `\`2 \\^ 10\`  →  الأسس\n` +
-  `\`1500 / 3 \\* 0\\.85\`\n\n` +
-  `💱 *تحويل العملات — اكتب مباشرة:*\n` +
+  `💰 *سعر عملة رقمية — اكتب مباشرة:*\n` +
+  `\`5 usdt\` → السعر بالدولار والجنيه والدينار والشيكل\n` +
+  `\`0\\.5 btc\`\n` +
+  `\`100 eth\`\n` +
+  `\`1000 sol\`\n\n` +
+  `💱 *تحويل بين العملات — اكتب مباشرة:*\n` +
   `\`5 usdt to ltc\`\n` +
   `\`0\\.5 btc to eth\`\n` +
   `\`100 sol to usdt\`\n` +
   `\`1000 usdc to bnb\`\n\n` +
+  `🧮 *الحاسبة — اكتب مباشرة:*\n` +
+  `\`100 \\* 5 \\+ 20\`\n` +
+  `\`sqrt\\(256\\)\`  →  الجذر التربيعي\n` +
+  `\`2 \\^ 10\`  →  الأسس\n\n` +
   `🪙 *العملات المدعومة:*\n` +
   `BTC · ETH · BNB · SOL · ADA · XRP\n` +
   `DOGE · DOT · MATIC · AVAX · LINK · LTC\n` +
@@ -257,21 +336,36 @@ export function startBot(): void {
       }
     }
 
-    // 2. Try math calculation
+    // 2. Try single crypto → fiat: "5 usdt" / "0.5 btc"
+    const fiatMatch = text.match(FIAT_PRICE_RE);
+    if (fiatMatch) {
+      const amount = parseFloat(fiatMatch[1]!.replace(",", "."));
+      const coin = fiatMatch[2]!;
+      if (!isNaN(amount) && amount > 0) {
+        const reply = await cryptoToFiat(amount, coin);
+        if (reply) {
+          await send(msg.chat.id, reply);
+          return;
+        }
+      }
+    }
+
+    // 3. Try math calculation
     const calcResult = calculate(text);
     if (calcResult) {
       await send(msg.chat.id, calcResult);
       return;
     }
 
-    // 3. In groups: stay silent for unrecognized messages
+    // 4. In groups: stay silent for unrecognized messages
     if (msg.chat.type !== "private") return;
 
-    // 4. In private: show hint
+    // 5. In private: show hint
     await send(
       msg.chat.id,
       `❓ *لم أفهم رسالتك*\n\n` +
         `جرب:\n` +
+        `💰 سعر: \`5 usdt\` أو \`0\\.5 btc\`\n` +
         `💱 تحويل: \`5 usdt to ltc\`\n` +
         `🧮 حساب: \`250 \\* 4 \\+ 100\`\n\n` +
         `/help لمزيد من الأمثلة`
