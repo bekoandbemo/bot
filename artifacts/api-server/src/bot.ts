@@ -230,7 +230,10 @@ function calculate(expression: string): string | null {
   try {
     const result = math.evaluate(clean);
     if (result === undefined || result === null) return null;
-    const formatted = math.format(result, { precision: 10 });
+    const num = Number(math.format(result, { notation: "fixed", precision: 14 }));
+    const formatted = isNaN(num)
+      ? math.format(result, { precision: 10 })
+      : num.toLocaleString("en-US", { maximumFractionDigits: 8 });
     return (
       `🧮 ${b("نتيجة الحساب")}\n` +
       `━━━━━━━━━━━━━━━━\n` +
