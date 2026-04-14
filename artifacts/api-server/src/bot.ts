@@ -213,13 +213,10 @@ async function convertCrypto(
   return (
     `💱 ${b("تحويل العملات الرقمية")}\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
-    `🔄 ${code(fmt(amount) + " " + fromSym)} ← → ${code(fmt(result) + " " + toSym)}\n` +
-    `━━━━━━━━━━━━━━━━━━\n` +
-    `💵 القيمة بالدولار: ${code("$" + fmt(amountUsd))}\n` +
-    `📌 سعر ${fromSym}: ${code("$" + fmt(priceFrom))}\n` +
-    `📌 سعر ${toSym}: ${code("$" + fmt(priceTo))}\n` +
-    `━━━━━━━━━━━━━━━━━━\n` +
-    `🕐 <i>الأسعار من CoinGecko</i>`
+    `💵 USD: ${code("$" + fmt(amountUsd))}\n` +
+    `📌 ${fromSym}: ${code(fmt(amount))}\n` +
+    `📌 ${toSym}: ${code(fmt(result))}\n` +
+    `━━━━━━━━━━━━━━━━━━`
   );
 }
 
