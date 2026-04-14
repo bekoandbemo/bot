@@ -5,54 +5,25 @@ import { logger } from "./lib/logger";
 const math = create(all);
 math.config({ number: "BigNumber", precision: 14 });
 
-const ALLOWED_CHARS = /^[\d+\-*/().^%\s,a-zA-Z_]+$/;
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-function escapeMarkdown(text: string): string {
+function esc(text: string): string {
   return text.replace(/[_*[\]()~`>#+\-=|{}.!]/g, "\\$&");
 }
 
-function formatNumber(n: number): string {
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1_000) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-  if (n < 0.01) return n.toFixed(8);
-  return n.toFixed(4);
+function fmt(n: number): string {
+  if (n === 0) return "0";
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(4)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(4)}M`;
+  if (n >= 1_000) return n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+  if (n >= 1) return n.toFixed(6);
+  if (n >= 0.0001) return n.toFixed(8);
+  return n.toFixed(10);
 }
 
-function changeEmoji(change: number): string {
-  return change >= 0 ? "📈" : "📉";
-}
+// ─── Coin map ─────────────────────────────────────────────────────────────────
 
-// ─── Calculator ──────────────────────────────────────────────────────────────
-
-function calculate(expression: string): string {
-  const clean = expression.trim();
-  if (!ALLOWED_CHARS.test(clean)) {
-    return "⚠️ *عملية غير مسموح بها*\nاستخدم أرقام وعمليات حسابية فقط\\.";
-  }
-  try {
-    const result = math.evaluate(clean);
-    if (result === undefined || result === null) {
-      return "⚠️ لم أستطع حساب هذه العملية\\.";
-    }
-    const formatted = escapeMarkdown(math.format(result, { precision: 10 }));
-    const cleanExpr = escapeMarkdown(clean);
-    return (
-      `🧮 *نتيجة الحساب*\n` +
-      `━━━━━━━━━━━━━━━━\n` +
-      `📝 العملية: \`${cleanExpr}\`\n` +
-      `✅ النتيجة: *${formatted}*`
-    );
-  } catch {
-    return "⚠️ *خطأ في العملية*\nتأكد من كتابة العملية الحسابية بشكل صحيح\\.";
-  }
-}
-
-// ─── Crypto ──────────────────────────────────────────────────────────────────
-
-const COIN_ALIASES: Record<string, string> = {
+const COIN_IDS: Record<string, string> = {
   btc: "bitcoin",
   eth: "ethereum",
   bnb: "binancecoin",
@@ -71,251 +42,245 @@ const COIN_ALIASES: Record<string, string> = {
   trx: "tron",
   usdt: "tether",
   usdc: "usd-coin",
+  busd: "binance-usd",
+  dai: "dai",
+  near: "near",
+  apt: "aptos",
+  arb: "arbitrum",
+  op: "optimism",
+  inj: "injective-protocol",
+  ton: "the-open-network",
+  fil: "filecoin",
+  hbar: "hedera-hashgraph",
+  xlm: "stellar",
+  icp: "internet-computer",
+  bitcoin: "bitcoin",
+  ethereum: "ethereum",
+  solana: "solana",
+  cardano: "cardano",
+  ripple: "ripple",
+  dogecoin: "dogecoin",
+  litecoin: "litecoin",
+  tether: "tether",
 };
 
-async function getCryptoPrice(query: string): Promise<string> {
-  const raw = query.toLowerCase().trim();
-  const coinId = COIN_ALIASES[raw] ?? raw;
+function resolveCoin(raw: string): string | null {
+  const key = raw.toLowerCase().trim();
+  return COIN_IDS[key] ?? null;
+}
 
+// ─── Fetch USD prices for multiple coins ─────────────────────────────────────
+
+async function fetchUsdPrices(
+  ids: string[]
+): Promise<Record<string, number> | null> {
   try {
+    const joined = ids.join(",");
     const res = await fetch(
-      `https://api.coingecko.com/api/v3/coins/${coinId}?localization=false&tickers=false&community_data=false&developer_data=false`
+      `https://api.coingecko.com/api/v3/simple/price?ids=${joined}&vs_currencies=usd`,
+      { signal: AbortSignal.timeout(8000) }
     );
-    if (!res.ok) throw new Error("not_found");
-    const data = (await res.json()) as {
-      name: string;
-      symbol: string;
-      market_data: {
-        current_price: { usd: number };
-        price_change_percentage_24h: number;
-        market_cap: { usd: number };
-        total_volume: { usd: number };
-        high_24h: { usd: number };
-        low_24h: { usd: number };
-      };
-    };
-
-    const name = escapeMarkdown(data.name);
-    const symbol = data.symbol.toUpperCase();
-    const price = formatNumber(data.market_data.current_price.usd);
-    const change = data.market_data.price_change_percentage_24h;
-    const changeStr = escapeMarkdown(
-      `${change >= 0 ? "+" : ""}${change.toFixed(2)}%`
-    );
-    const mcap = escapeMarkdown(formatNumber(data.market_data.market_cap.usd));
-    const vol = escapeMarkdown(formatNumber(data.market_data.total_volume.usd));
-    const high = escapeMarkdown(formatNumber(data.market_data.high_24h.usd));
-    const low = escapeMarkdown(formatNumber(data.market_data.low_24h.usd));
-
-    return (
-      `${changeEmoji(change)} *${name} \\(${symbol}\\)*\n` +
-      `━━━━━━━━━━━━━━━━\n` +
-      `💵 *السعر:* \`$${escapeMarkdown(price)}\`\n` +
-      `📊 *التغيير 24h:* ${changeStr}\n` +
-      `📈 *أعلى 24h:* \`$${high}\`\n` +
-      `📉 *أدنى 24h:* \`$${low}\`\n` +
-      `🏦 *القيمة السوقية:* \`$${mcap}\`\n` +
-      `💹 *الحجم 24h:* \`$${vol}\`\n` +
-      `━━━━━━━━━━━━━━━━\n` +
-      `🕐 _تحديث فوري من CoinGecko_`
-    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as Record<string, { usd: number }>;
+    const result: Record<string, number> = {};
+    for (const id of ids) {
+      if (data[id]?.usd) result[id] = data[id].usd;
+    }
+    return result;
   } catch {
-    return (
-      `⚠️ *لم يتم العثور على العملة*\n` +
-      `جرب: \`bitcoin\`, \`ethereum\`, \`btc\`, \`eth\`, \`sol\` \\.\\.\\.\n` +
-      `أو استخدم الاسم الكامل من CoinGecko\\.`
-    );
+    return null;
   }
 }
 
-// ─── Stock ───────────────────────────────────────────────────────────────────
+// ─── Crypto Conversion ───────────────────────────────────────────────────────
 
-async function getStockPrice(symbol: string): Promise<string> {
-  const sym = symbol.toUpperCase().trim();
+// Pattern: "5 usdt to ltc" / "0.5 btc to eth" / "100 sol to usdt"
+const CONVERT_RE =
+  /^([\d.,]+)\s+([a-zA-Z]+)\s+(?:to|إلى|ل)\s+([a-zA-Z]+)$/i;
+
+async function convertCrypto(
+  amount: number,
+  fromRaw: string,
+  toRaw: string
+): Promise<string> {
+  const fromId = resolveCoin(fromRaw);
+  const toId = resolveCoin(toRaw);
+
+  if (!fromId) {
+    return `⚠️ *عملة غير معروفة:* \`${esc(fromRaw.toUpperCase())}\`\nتحقق من الرمز وأعد المحاولة\\.`;
+  }
+  if (!toId) {
+    return `⚠️ *عملة غير معروفة:* \`${esc(toRaw.toUpperCase())}\`\nتحقق من الرمز وأعد المحاولة\\.`;
+  }
+
+  const prices = await fetchUsdPrices(
+    fromId === toId ? [fromId] : [fromId, toId]
+  );
+
+  if (!prices) {
+    return "⚠️ تعذّر الاتصال بخادم الأسعار\\. حاول مرة أخرى بعد لحظات\\.";
+  }
+
+  const priceFrom = prices[fromId];
+  const priceTo = prices[toId];
+
+  if (!priceFrom) {
+    return `⚠️ لم يتم العثور على سعر \`${esc(fromRaw.toUpperCase())}\`\\.`;
+  }
+  if (!priceTo) {
+    return `⚠️ لم يتم العثور على سعر \`${esc(toRaw.toUpperCase())}\`\\.`;
+  }
+
+  const amountUsd = amount * priceFrom;
+  const result = amountUsd / priceTo;
+
+  const fromSym = fromRaw.toUpperCase();
+  const toSym = toRaw.toUpperCase();
+  const amountStr = esc(fmt(amount));
+  const resultStr = esc(fmt(result));
+  const usdStr = esc(fmt(amountUsd));
+  const fromPriceStr = esc(fmt(priceFrom));
+  const toPriceStr = esc(fmt(priceTo));
+
+  return (
+    `💱 *تحويل العملات الرقمية*\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `🔄 \`${amountStr} ${esc(fromSym)}\` ← → \`${resultStr} ${esc(toSym)}\`\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `💵 القيمة بالدولار: \`$${usdStr}\`\n` +
+    `📌 سعر ${esc(fromSym)}: \`$${fromPriceStr}\`\n` +
+    `📌 سعر ${esc(toSym)}: \`$${toPriceStr}\`\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `🕐 _الأسعار من CoinGecko_`
+  );
+}
+
+// ─── Calculator ──────────────────────────────────────────────────────────────
+
+const MATH_RE = /^[\d+\-*/().^%\s,]+$/;
+
+function calculate(expression: string): string | null {
+  const clean = expression.trim();
+  if (!MATH_RE.test(clean)) return null;
   try {
-    const res = await fetch(
-      `https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d&range=2d`,
-      { headers: { "User-Agent": "Mozilla/5.0" } }
-    );
-    if (!res.ok) throw new Error("not_found");
-    const data = (await res.json()) as {
-      chart: {
-        result?: Array<{
-          meta: {
-            regularMarketPrice: number;
-            previousClose: number;
-            regularMarketDayHigh: number;
-            regularMarketDayLow: number;
-            regularMarketVolume: number;
-            longName?: string;
-            currency: string;
-          };
-        }>;
-        error?: unknown;
-      };
-    };
-
-    const result = data.chart.result?.[0];
-    if (!result) throw new Error("not_found");
-
-    const meta = result.meta;
-    const price = meta.regularMarketPrice;
-    const prev = meta.previousClose;
-    const change = price - prev;
-    const changePct = (change / prev) * 100;
-    const name = escapeMarkdown(meta.longName ?? sym);
-    const currency = meta.currency ?? "USD";
-
-    const priceStr = escapeMarkdown(formatNumber(price));
-    const changeStr = escapeMarkdown(
-      `${change >= 0 ? "+" : ""}${change.toFixed(2)} (${changePct >= 0 ? "+" : ""}${changePct.toFixed(2)}%)`
-    );
-    const high = escapeMarkdown(formatNumber(meta.regularMarketDayHigh));
-    const low = escapeMarkdown(formatNumber(meta.regularMarketDayLow));
-    const vol = escapeMarkdown(formatNumber(meta.regularMarketVolume));
-
+    const result = math.evaluate(clean);
+    if (result === undefined || result === null) return null;
+    const formatted = esc(math.format(result, { precision: 10 }));
+    const cleanExpr = esc(clean);
     return (
-      `${changeEmoji(change)} *${name} \\(${sym}\\)*\n` +
+      `🧮 *نتيجة الحساب*\n` +
       `━━━━━━━━━━━━━━━━\n` +
-      `💵 *السعر:* \`${currency} ${priceStr}\`\n` +
-      `📊 *التغيير:* ${changeStr}\n` +
-      `📈 *أعلى اليوم:* \`${high}\`\n` +
-      `📉 *أدنى اليوم:* \`${low}\`\n` +
-      `💹 *الحجم:* \`${vol}\`\n` +
-      `━━━━━━━━━━━━━━━━\n` +
-      `🕐 _بيانات من Yahoo Finance_`
+      `📝 العملية: \`${cleanExpr}\`\n` +
+      `✅ النتيجة: *${formatted}*`
     );
   } catch {
-    return (
-      `⚠️ *لم يتم العثور على السهم*\n` +
-      `جرب رموز مثل: \`AAPL\`, \`GOOGL\`, \`MSFT\`, \`TSLA\`, \`AMZN\`\\.`
-    );
+    return null;
   }
 }
 
-// ─── Messages ────────────────────────────────────────────────────────────────
+// ─── Messages ─────────────────────────────────────────────────────────────────
 
-const WELCOME_MSG = `👋 *مرحباً\\! أنا بوت الحاسبة المتقدم* 🤖
-
-أستطيع مساعدتك في:
-
-🧮 *الحسابات الرياضية*
-فقط أرسل أي عملية مثل: \`2 \\+ 2\` أو \`sqrt\\(144\\)\`
-
-💰 *أسعار العملات الرقمية*
-/crypto bitcoin أو /crypto btc
-
-📈 *أسعار الأسواق المالية*
-/stock AAPL أو /stock TSLA
-
-📋 *قائمة الأوامر:* /help`;
+const WELCOME_MSG =
+  `👋 *أهلاً\\! أنا بوت الحاسبة والعملات الرقمية* 🤖\n` +
+  `━━━━━━━━━━━━━━━━━━\n\n` +
+  `🧮 *حاسبة رياضية*\n` +
+  `فقط اكتب العملية مباشرة:\n` +
+  `\`250 \\* 4 \\+ 100\`\n\n` +
+  `💱 *تحويل العملات الرقمية*\n` +
+  `اكتب بهذا الشكل:\n` +
+  `\`5 usdt to ltc\`\n` +
+  `\`0\\.5 btc to eth\`\n` +
+  `\`100 sol to usdt\`\n\n` +
+  `━━━━━━━━━━━━━━━━━━\n` +
+  `📋 /help لقائمة العملات المدعومة`;
 
 const HELP_MSG =
-  `📋 *دليل الاستخدام الكامل*\n` +
-  `━━━━━━━━━━━━━━━━\n\n` +
-  `🧮 *الحاسبة*\n` +
-  `فقط أرسل العملية مباشرة:\n` +
-  `• \`100 \\* 5 \\+ 20\`\n` +
-  `• \`sqrt\\(256\\)\`\n` +
-  `• \`2 \\^ 10\`\n` +
-  `• \`sin\\(45 deg\\)\`\n` +
-  `• \`log\\(1000\\)\`\n\n` +
-  `💰 *العملات الرقمية*\n` +
-  `\`/crypto bitcoin\` أو \`/crypto btc\`\n` +
-  `\`/crypto ethereum\` أو \`/crypto eth\`\n` +
-  `\`/crypto solana\` أو \`/crypto sol\`\n\n` +
-  `📈 *الأسهم والأسواق*\n` +
-  `\`/stock AAPL\` \\- Apple\n` +
-  `\`/stock TSLA\` \\- Tesla\n` +
-  `\`/stock GOOGL\` \\- Google\n` +
-  `\`/stock MSFT\` \\- Microsoft\n` +
-  `\`/stock AMZN\` \\- Amazon\n\n` +
-  `━━━━━━━━━━━━━━━━\n` +
-  `💡 *في المجموعات:* استخدم الأوامر التي تبدأ بـ /\n` +
-  `أو اكتب العملية الحسابية مباشرة\\.`;
+  `📋 *دليل الاستخدام*\n` +
+  `━━━━━━━━━━━━━━━━━━\n\n` +
+  `🧮 *الحاسبة — اكتب مباشرة:*\n` +
+  `\`100 \\* 5 \\+ 20\`\n` +
+  `\`sqrt\\(256\\)\`  →  الجذر التربيعي\n` +
+  `\`2 \\^ 10\`  →  الأسس\n` +
+  `\`1500 / 3 \\* 0\\.85\`\n\n` +
+  `💱 *تحويل العملات — اكتب مباشرة:*\n` +
+  `\`5 usdt to ltc\`\n` +
+  `\`0\\.5 btc to eth\`\n` +
+  `\`100 sol to usdt\`\n` +
+  `\`1000 usdc to bnb\`\n\n` +
+  `🪙 *العملات المدعومة:*\n` +
+  `BTC · ETH · BNB · SOL · ADA · XRP\n` +
+  `DOGE · DOT · MATIC · AVAX · LINK · LTC\n` +
+  `SHIB · UNI · ATOM · TRX · TON · NEAR\n` +
+  `USDT · USDC · BUSD · DAI · ARB · OP\n\n` +
+  `━━━━━━━━━━━━━━━━━━\n` +
+  `💡 يعمل في المحادثات الخاصة والمجموعات بدون أوامر\\.`;
 
-// ─── Bot ─────────────────────────────────────────────────────────────────────
+// ─── Bot Entry ────────────────────────────────────────────────────────────────
 
 export function startBot(): void {
   const token = process.env["TELEGRAM_BOT_TOKEN"];
   if (!token) {
-    logger.warn("TELEGRAM_BOT_TOKEN is not set — Telegram bot will not start");
+    logger.warn("TELEGRAM_BOT_TOKEN not set — bot will not start");
     return;
   }
 
   const bot = new TelegramBot(token, { polling: true });
-  logger.info("Telegram calculator bot started");
+  logger.info("Telegram bot starting…");
 
   const send = (chatId: number, text: string) =>
-    bot.sendMessage(chatId, text, {
-      parse_mode: "MarkdownV2",
-      disable_web_page_preview: true,
-    } as Parameters<typeof bot.sendMessage>[2]);
+    bot
+      .sendMessage(chatId, text, {
+        parse_mode: "MarkdownV2",
+        disable_web_page_preview: true,
+      } as Parameters<typeof bot.sendMessage>[2])
+      .catch((err: unknown) =>
+        logger.error({ err, chatId }, "Failed to send message")
+      );
 
-  // /start
-  bot.onText(/\/start/, (msg) => {
-    send(msg.chat.id, WELCOME_MSG);
-  });
+  bot.onText(/\/start/, (msg) => send(msg.chat.id, WELCOME_MSG));
+  bot.onText(/\/help/, (msg) => send(msg.chat.id, HELP_MSG));
 
-  // /help
-  bot.onText(/\/help/, (msg) => {
-    send(msg.chat.id, HELP_MSG);
-  });
-
-  // /crypto <coin>
-  bot.onText(/\/crypto(?:@\S+)?\s+(.+)/i, async (msg, match) => {
-    const coin = match?.[1]?.trim();
-    if (!coin) {
-      send(msg.chat.id, "⚠️ اكتب اسم العملة\\. مثال: `/crypto bitcoin`");
-      return;
-    }
-    const reply = await getCryptoPrice(coin);
-    send(msg.chat.id, reply);
-  });
-
-  // /crypto without argument
-  bot.onText(/\/crypto(?:@\S+)?$/, (msg) => {
-    send(
-      msg.chat.id,
-      "⚠️ اكتب اسم العملة بعد الأمر\\. مثال: `/crypto bitcoin` أو `/crypto btc`"
-    );
-  });
-
-  // /stock <symbol>
-  bot.onText(/\/stock(?:@\S+)?\s+(.+)/i, async (msg, match) => {
-    const symbol = match?.[1]?.trim();
-    if (!symbol) {
-      send(msg.chat.id, "⚠️ اكتب رمز السهم\\. مثال: `/stock AAPL`");
-      return;
-    }
-    const reply = await getStockPrice(symbol);
-    send(msg.chat.id, reply);
-  });
-
-  // /stock without argument
-  bot.onText(/\/stock(?:@\S+)?$/, (msg) => {
-    send(
-      msg.chat.id,
-      "⚠️ اكتب رمز السهم بعد الأمر\\. مثال: `/stock AAPL` أو `/stock TSLA`"
-    );
-  });
-
-  // Math expressions (works in private chats and groups)
-  bot.on("message", (msg) => {
+  bot.on("message", async (msg) => {
     const text = msg.text?.trim();
     if (!text || text.startsWith("/")) return;
 
-    // In groups: only respond if message looks like a math expression
-    const looksLikeMath = /^[\d(]/.test(text) || /^\s*[\d(]/.test(text);
-    if (msg.chat.type !== "private" && !looksLikeMath) return;
+    // 1. Try crypto conversion: "5 usdt to ltc"
+    const convMatch = text.match(CONVERT_RE);
+    if (convMatch) {
+      const amount = parseFloat(convMatch[1]!.replace(",", "."));
+      const from = convMatch[2]!;
+      const to = convMatch[3]!;
+      if (!isNaN(amount) && amount > 0) {
+        const reply = await convertCrypto(amount, from, to);
+        await send(msg.chat.id, reply);
+        return;
+      }
+    }
 
-    const result = calculate(text);
-    send(msg.chat.id, result);
+    // 2. Try math calculation
+    const calcResult = calculate(text);
+    if (calcResult) {
+      await send(msg.chat.id, calcResult);
+      return;
+    }
+
+    // 3. In groups: stay silent for unrecognized messages
+    if (msg.chat.type !== "private") return;
+
+    // 4. In private: show hint
+    await send(
+      msg.chat.id,
+      `❓ *لم أفهم رسالتك*\n\n` +
+        `جرب:\n` +
+        `💱 تحويل: \`5 usdt to ltc\`\n` +
+        `🧮 حساب: \`250 \\* 4 \\+ 100\`\n\n` +
+        `/help لمزيد من الأمثلة`
+    );
   });
 
-  bot.on("polling_error", (error) => {
-    logger.error({ error }, "Telegram bot polling error");
-  });
+  bot.on("polling_error", (err) =>
+    logger.error({ err }, "Telegram polling error")
+  );
 
-  logger.info("All bot handlers registered");
+  logger.info("Telegram bot ready");
 }
