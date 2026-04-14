@@ -168,9 +168,7 @@ async function cryptoToFiat(amount: number, coinRaw: string): Promise<string> {
     `💰 ${b("سعر " + fmt(amount) + " " + sym)}\n` +
     `━━━━━━━━━━━━━━━━━━\n` +
     rows +
-    `━━━━━━━━━━━━━━━━━━\n` +
-    `📌 سعر ${sym}: ${code("$" + fmt(usdPrice))}\n` +
-    `🕐 <i>CoinGecko · open.er-api.com</i>`
+    `━━━━━━━━━━━━━━━━━━`
   );
 }
 
