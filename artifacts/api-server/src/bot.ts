@@ -42,7 +42,7 @@ function fmtFiat(n: number, decimals = 2): string {
 
 // ─── Proxy Risk Check ─────────────────────────────────────────────────────────
 
-const IPQS_API_KEY = "vCFQgXGD4w7HqNaiwdBimNPRp15k417i";
+const IPQS_API_KEY = "8fVyYv44oB6UADkyRDEmlmWAo46AGUG7";
 
 async function checkProxy(rawInput: string): Promise<string> {
   const ip = rawInput.split(":")[0]!.trim();
