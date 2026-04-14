@@ -295,18 +295,19 @@ export function startBot(): void {
   const bot = new TelegramBot(token, { polling: true });
   logger.info("Telegram bot starting…");
 
-  const send = (chatId: number, text: string) =>
+  const send = (msg: TelegramBot.Message, text: string) =>
     bot
-      .sendMessage(chatId, text, {
+      .sendMessage(msg.chat.id, text, {
         parse_mode: "HTML",
         disable_web_page_preview: true,
+        reply_to_message_id: msg.message_id,
       } as Parameters<typeof bot.sendMessage>[2])
       .catch((err: unknown) =>
-        logger.error({ err, chatId }, "Failed to send message")
+        logger.error({ err, chatId: msg.chat.id }, "Failed to send message")
       );
 
-  bot.onText(/\/start/, (msg) => send(msg.chat.id, WELCOME_MSG));
-  bot.onText(/\/help/, (msg) => send(msg.chat.id, HELP_MSG));
+  bot.onText(/\/start/, (msg) => send(msg, WELCOME_MSG));
+  bot.onText(/\/help/, (msg) => send(msg, HELP_MSG));
 
   bot.on("message", async (msg) => {
     const text = msg.text?.trim();
@@ -319,7 +320,7 @@ export function startBot(): void {
       const from = convMatch[2]!;
       const to = convMatch[3]!;
       if (!isNaN(amount) && amount > 0) {
-        await send(msg.chat.id, await convertCrypto(amount, from, to));
+        await send(msg, await convertCrypto(amount, from, to));
         return;
       }
     }
@@ -332,7 +333,7 @@ export function startBot(): void {
       if (!isNaN(amount) && amount > 0) {
         const reply = await cryptoToFiat(amount, coin);
         if (reply) {
-          await send(msg.chat.id, reply);
+          await send(msg, reply);
           return;
         }
       }
@@ -341,7 +342,7 @@ export function startBot(): void {
     // 3. Math calculation
     const calcResult = calculate(text);
     if (calcResult) {
-      await send(msg.chat.id, calcResult);
+      await send(msg, calcResult);
       return;
     }
 
@@ -350,7 +351,7 @@ export function startBot(): void {
 
     // 5. Private: hint
     await send(
-      msg.chat.id,
+      msg,
       `❓ ${b("لم أفهم رسالتك")}\n\n` +
         `جرب:\n` +
         `💰 سعر: ${code("5 usdt")} أو ${code("0.5 btc")}\n` +
