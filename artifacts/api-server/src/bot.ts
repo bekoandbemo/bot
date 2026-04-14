@@ -159,7 +159,7 @@ async function cryptoToFiat(amount: number, coinRaw: string): Promise<string> {
     rows +=
       `🇪🇬 ${b("جنيه مصري:")} ${code(fmtFiat(totalUsd * fiat.EGP) + " EGP")}\n` +
       `🇮🇶 ${b("دينار عراقي:")} ${code(fmtFiat(totalUsd * fiat.IQD, 0) + " IQD")}\n` +
-      `🇮🇱 ${b("شيكل إسرائيلي:")} ${code(fmtFiat(totalUsd * fiat.ILS) + " ILS")}\n`;
+      `🇵🇸 ${b("شيكل فلسطيني:")} ${code(fmtFiat(totalUsd * fiat.ILS) + " ILS")}\n`;
   } else {
     rows += `⚠️ <i>تعذّر جلب أسعار العملات المحلية</i>\n`;
   }
