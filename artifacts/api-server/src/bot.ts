@@ -40,6 +40,60 @@ function fmtFiat(n: number, decimals = 2): string {
   });
 }
 
+// ─── Proxy Risk Check ─────────────────────────────────────────────────────────
+
+const IPQS_API_KEY = "vCFQgXGD4w7HqNaiwdBimNPRp15k417i";
+
+async function checkProxy(rawInput: string): Promise<string> {
+  const ip = rawInput.split(":")[0]!.trim();
+  try {
+    const res = await fetch(
+      `https://ipqualityscore.com/api/json/ip/${IPQS_API_KEY}/${encodeURIComponent(ip)}`,
+      { signal: AbortSignal.timeout(10000) }
+    );
+    if (!res.ok) return "⚠️ تعذّر الاتصال بخادم الفحص.";
+    const data = (await res.json()) as Record<string, unknown>;
+
+    if (!data["success"])
+      return `⚠️ ${String(data["message"] || "حدث خطأ في الفحص.")}`;
+
+    const fraudScore = Number(data["fraud_score"] ?? 0);
+    const isProxy = data["proxy"] ? "✅ نعم" : "❌ لا";
+    const isVPN = data["vpn"] ? "✅ نعم" : "❌ لا";
+    const isTOR = data["tor"] ? "✅ نعم" : "❌ لا";
+    const recentAbuse = data["recent_abuse"] ? "⚠️ نعم" : "✅ لا";
+    const botStatus = data["bot_status"] ? "⚠️ نعم" : "✅ لا";
+    const country = String(data["country_code"] || "غير معروف");
+    const city = String(data["city"] || "غير معروف");
+    const isp = String(data["ISP"] || "غير معروف");
+
+    let riskLevel = "";
+    if (fraudScore >= 75) riskLevel = "🔴 عالي جداً";
+    else if (fraudScore >= 50) riskLevel = "🟠 عالي";
+    else if (fraudScore >= 25) riskLevel = "🟡 متوسط";
+    else riskLevel = "🟢 منخفض";
+
+    return (
+      `🔍 ${b("نتيجة فحص الـ Proxy")}\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `🌐 ${b("IP:")} ${code(ip)}\n` +
+      `📍 ${b("الدولة:")} ${code(country)}\n` +
+      `🏙️ ${b("المدينة:")} ${code(city)}\n` +
+      `🏢 ${b("المزود:")} ${code(isp)}\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `⚠️ ${b("مستوى الخطر:")} ${riskLevel} ${code("(" + fraudScore + "/100)")}\n` +
+      `🔒 ${b("Proxy:")} ${isProxy}\n` +
+      `🔑 ${b("VPN:")} ${isVPN}\n` +
+      `🧅 ${b("TOR:")} ${isTOR}\n` +
+      `🚨 ${b("إساءة حديثة:")} ${recentAbuse}\n` +
+      `🤖 ${b("بوت:")} ${botStatus}\n` +
+      `━━━━━━━━━━━━━━━━━━`
+    );
+  } catch {
+    return "⚠️ تعذّر الاتصال بخادم الفحص. حاول مرة أخرى.";
+  }
+}
+
 // ─── Coin map ─────────────────────────────────────────────────────────────────
 
 const COIN_IDS: Record<string, string> = {
@@ -308,6 +362,17 @@ export function startBot(): void {
 
   bot.onText(/\/start/, (msg) => send(msg, WELCOME_MSG));
   bot.onText(/\/help/, (msg) => send(msg, HELP_MSG));
+  bot.onText(/\/proxyrisk(?:\s+(.+))?/, async (msg, match) => {
+    const input = match?.[1]?.trim();
+    if (!input) {
+      await send(
+        msg,
+        `⚠️ اكتب IP بعد الأمر\nمثال: ${code("/proxyrisk 1.2.3.4")}\nأو: ${code("/proxyrisk 1.2.3.4:8080")}`
+      );
+      return;
+    }
+    await send(msg, await checkProxy(input));
+  });
 
   bot.on("message", async (msg) => {
     const text = msg.text?.trim();
