@@ -94,39 +94,39 @@ async function checkProxy(rawInput: string): Promise<string> {
   }
 }
 
-// ─── Coin map (Binance symbols) ───────────────────────────────────────────────
+// ─── Coin map (CryptoCompare symbols) ────────────────────────────────────────
 
 const STABLECOINS = new Set([
   "usdt", "usdc", "busd", "dai", "tether", "usd-coin", "binance-usd",
 ]);
 
 const COIN_SYMBOLS: Record<string, string> = {
-  btc: "BTCUSDT", bitcoin: "BTCUSDT",
-  eth: "ETHUSDT", ethereum: "ETHUSDT",
-  bnb: "BNBUSDT",
-  sol: "SOLUSDT", solana: "SOLUSDT",
-  ada: "ADAUSDT", cardano: "ADAUSDT",
-  xrp: "XRPUSDT", ripple: "XRPUSDT",
-  doge: "DOGEUSDT", dogecoin: "DOGEUSDT",
-  dot: "DOTUSDT",
-  matic: "MATICUSDT",
-  avax: "AVAXUSDT",
-  link: "LINKUSDT",
-  ltc: "LTCUSDT", litecoin: "LTCUSDT",
-  shib: "SHIBUSDT",
-  uni: "UNIUSDT",
-  atom: "ATOMUSDT",
-  trx: "TRXUSDT",
-  near: "NEARUSDT",
-  apt: "APTUSDT",
-  arb: "ARBUSDT",
-  op: "OPUSDT",
-  inj: "INJUSDT",
-  ton: "TONUSDT",
-  fil: "FILUSDT",
-  hbar: "HBARUSDT",
-  xlm: "XLMUSDT",
-  icp: "ICPUSDT",
+  btc: "BTC", bitcoin: "BTC",
+  eth: "ETH", ethereum: "ETH",
+  bnb: "BNB",
+  sol: "SOL", solana: "SOL",
+  ada: "ADA", cardano: "ADA",
+  xrp: "XRP", ripple: "XRP",
+  doge: "DOGE", dogecoin: "DOGE",
+  dot: "DOT",
+  matic: "MATIC",
+  avax: "AVAX",
+  link: "LINK",
+  ltc: "LTC", litecoin: "LTC",
+  shib: "SHIB",
+  uni: "UNI",
+  atom: "ATOM",
+  trx: "TRX",
+  near: "NEAR",
+  apt: "APT",
+  arb: "ARB",
+  op: "OP",
+  inj: "INJ",
+  ton: "TON",
+  fil: "FIL",
+  hbar: "HBAR",
+  xlm: "XLM",
+  icp: "ICP",
 };
 
 function resolveCoin(raw: string): string | null {
@@ -135,19 +135,18 @@ function resolveCoin(raw: string): string | null {
   return COIN_SYMBOLS[lower] ?? null;
 }
 
-// ─── Fetch USD price (Binance) ────────────────────────────────────────────────
+// ─── Fetch USD price (CryptoCompare) ─────────────────────────────────────────
 
 async function fetchUsdPrice(symbol: string): Promise<number | null> {
   if (symbol === "STABLE") return 1;
   try {
     const res = await fetch(
-      `https://api.binance.com/api/v3/ticker/price?symbol=${symbol}`,
+      `https://min-api.cryptocompare.com/data/price?fsym=${symbol}&tsyms=USD`,
       { signal: AbortSignal.timeout(8000) }
     );
     if (!res.ok) return null;
-    const data = (await res.json()) as { price: string };
-    const price = parseFloat(data.price);
-    return isNaN(price) ? null : price;
+    const data = (await res.json()) as { USD?: number };
+    return data.USD ?? null;
   } catch {
     return null;
   }
