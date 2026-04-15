@@ -1,6 +1,9 @@
 import TelegramBot from "node-telegram-bot-api";
 import { create, all } from "mathjs";
 import { logger } from "./lib/logger";
+import nodeFetch from "node-fetch";
+import { HttpsProxyAgent } from "https-proxy-agent";
+import { SocksProxyAgent } from "socks-proxy-agent";
 
 const math = create(all);
 math.config({ number: "BigNumber", precision: 14 });
@@ -91,6 +94,58 @@ async function checkProxy(rawInput: string): Promise<string> {
     );
   } catch {
     return "⚠️ تعذّر الاتصال بخادم الفحص. حاول مرة أخرى.";
+  }
+}
+
+// ─── IP Check through Proxy ───────────────────────────────────────────────────
+
+async function checkIpThroughProxy(rawProxy: string): Promise<string> {
+  let proxyUrl: string;
+  const lower = rawProxy.toLowerCase().trim();
+
+  if (lower.startsWith("socks5://") || lower.startsWith("socks4://")) {
+    proxyUrl = rawProxy.trim();
+  } else if (lower.startsWith("http://") || lower.startsWith("https://")) {
+    proxyUrl = rawProxy.trim();
+  } else {
+    proxyUrl = `http://${rawProxy.trim()}`;
+  }
+
+  try {
+    const isSocks = proxyUrl.startsWith("socks");
+    const agent = isSocks
+      ? new SocksProxyAgent(proxyUrl)
+      : new HttpsProxyAgent(proxyUrl);
+
+    const res = await nodeFetch("https://ipinfo.io/json", {
+      agent,
+      signal: AbortSignal.timeout(12000) as never,
+    });
+
+    if (!res.ok) return "⚠️ البروكسي لم يستجب أو محظور.";
+    const data = (await res.json()) as Record<string, string>;
+
+    const ip = data["ip"] ?? "غير معروف";
+    const city = data["city"] ?? "غير معروف";
+    const region = data["region"] ?? "غير معروف";
+    const country = data["country"] ?? "غير معروف";
+    const org = data["org"] ?? "غير معروف";
+    const timezone = data["timezone"] ?? "غير معروف";
+
+    return (
+      `🌐 ${b("فحص الـ IP عبر البروكسي")}\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `🔌 ${b("البروكسي:")} ${code(rawProxy.trim())}\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `🟢 ${b("IP الظاهر:")} ${code(ip)}\n` +
+      `🌍 ${b("الدولة:")} ${code(country)}\n` +
+      `🏙️ ${b("المدينة:")} ${code(city)} - ${code(region)}\n` +
+      `🏢 ${b("المزود:")} ${code(org)}\n` +
+      `🕐 ${b("التوقيت:")} ${code(timezone)}\n` +
+      `━━━━━━━━━━━━━━━━━━`
+    );
+  } catch {
+    return "⚠️ البروكسي لم يستجب أو غير صالح. تأكد من صحة البروكسي.";
   }
 }
 
@@ -347,6 +402,20 @@ export function startBot(): void {
 
   bot.onText(/\/start/, (msg) => send(msg, WELCOME_MSG));
   bot.onText(/\/help/, (msg) => send(msg, HELP_MSG));
+  bot.onText(/\/ip(?:\s+(.+))?/, async (msg, match) => {
+    const input = match?.[1]?.trim();
+    if (!input) {
+      await send(
+        msg,
+        `⚠️ اكتب البروكسي بعد الأمر\n` +
+        `مثال HTTP: ${code("/ip 1.2.3.4:8080")}\n` +
+        `مثال SOCKS5: ${code("/ip socks5://1.2.3.4:1080")}`
+      );
+      return;
+    }
+    await send(msg, await checkIpThroughProxy(input));
+  });
+
   bot.onText(/\/proxyrisk(?:\s+(.+))?/, async (msg, match) => {
     const input = match?.[1]?.trim();
     if (!input) {

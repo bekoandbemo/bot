@@ -16,10 +16,13 @@
     "cors": "^2",
     "drizzle-orm": "catalog:",
     "express": "^5",
+    "https-proxy-agent": "^9.0.0",
     "mathjs": "^15.2.0",
+    "node-fetch": "^3.3.2",
     "node-telegram-bot-api": "^0.67.0",
     "pino": "^9",
-    "pino-http": "^10"
+    "pino-http": "^10",
+    "socks-proxy-agent": "^10.0.0"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
