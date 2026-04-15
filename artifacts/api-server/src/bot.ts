@@ -99,18 +99,15 @@ async function checkProxy(rawInput: string): Promise<string> {
 
 // ─── IP Check through Proxy ───────────────────────────────────────────────────
 
-async function checkIpThroughProxy(rawProxy: string): Promise<string> {
-  let proxyUrl: string;
-  const lower = rawProxy.toLowerCase().trim();
+interface ProxySession {
+  step: "type" | "host" | "auth";
+  proxyType?: "http" | "socks5";
+  host?: string;
+}
 
-  if (lower.startsWith("socks5://") || lower.startsWith("socks4://")) {
-    proxyUrl = rawProxy.trim();
-  } else if (lower.startsWith("http://") || lower.startsWith("https://")) {
-    proxyUrl = rawProxy.trim();
-  } else {
-    proxyUrl = `http://${rawProxy.trim()}`;
-  }
+const proxySessions = new Map<number, ProxySession>();
 
+async function runProxyCheck(proxyUrl: string): Promise<string> {
   try {
     const isSocks = proxyUrl.startsWith("socks");
     const agent = isSocks
@@ -133,9 +130,7 @@ async function checkIpThroughProxy(rawProxy: string): Promise<string> {
     const timezone = data["timezone"] ?? "غير معروف";
 
     return (
-      `🌐 ${b("فحص الـ IP عبر البروكسي")}\n` +
-      `━━━━━━━━━━━━━━━━━━\n` +
-      `🔌 ${b("البروكسي:")} ${code(rawProxy.trim())}\n` +
+      `🌐 ${b("نتيجة فحص البروكسي")}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
       `🟢 ${b("IP الظاهر:")} ${code(ip)}\n` +
       `🌍 ${b("الدولة:")} ${code(country)}\n` +
@@ -402,18 +397,15 @@ export function startBot(): void {
 
   bot.onText(/\/start/, (msg) => send(msg, WELCOME_MSG));
   bot.onText(/\/help/, (msg) => send(msg, HELP_MSG));
-  bot.onText(/\/ip(?:\s+(.+))?/, async (msg, match) => {
-    const input = match?.[1]?.trim();
-    if (!input) {
-      await send(
-        msg,
-        `⚠️ اكتب البروكسي بعد الأمر\n` +
-        `مثال HTTP: ${code("/ip 1.2.3.4:8080")}\n` +
-        `مثال SOCKS5: ${code("/ip socks5://1.2.3.4:1080")}`
-      );
-      return;
-    }
-    await send(msg, await checkIpThroughProxy(input));
+  bot.onText(/\/ip/, async (msg) => {
+    proxySessions.set(msg.from!.id, { step: "type" });
+    await send(
+      msg,
+      `🌐 ${b("فحص IP عبر البروكسي")}\n` +
+      `━━━━━━━━━━━━━━━━━━\n` +
+      `ما نوع البروكسي؟\n\n` +
+      `اكتب ${code("http")} أو ${code("socks5")}`
+    );
   });
 
   bot.onText(/\/proxyrisk(?:\s+(.+))?/, async (msg, match) => {
@@ -431,6 +423,55 @@ export function startBot(): void {
   bot.on("message", async (msg) => {
     const text = msg.text?.trim();
     if (!text || text.startsWith("/")) return;
+
+    // 0. Proxy session conversation
+    const userId = msg.from?.id;
+    if (userId && proxySessions.has(userId)) {
+      const session = proxySessions.get(userId)!;
+
+      if (session.step === "type") {
+        const t = text.toLowerCase();
+        if (t === "http" || t === "socks5") {
+          session.proxyType = t;
+          session.step = "host";
+          await send(msg, `📡 ابعت ${b("IP والبورت")}\nمثال: ${code("1.2.3.4:8080")}`);
+        } else {
+          await send(msg, `⚠️ اكتب ${code("http")} أو ${code("socks5")} بس`);
+        }
+        return;
+      }
+
+      if (session.step === "host") {
+        session.host = text;
+        session.step = "auth";
+        await send(
+          msg,
+          `🔐 هل فيه يوزر وباسورد؟\n` +
+          `لو آه ابعت: ${code("username:password")}\n` +
+          `لو لأ ابعت: ${code("لا")}`
+        );
+        return;
+      }
+
+      if (session.step === "auth") {
+        proxySessions.delete(userId);
+        const host = session.host!;
+        const type = session.proxyType!;
+        let proxyUrl: string;
+
+        if (text === "لا" || text === "la" || text === "no") {
+          proxyUrl = type === "socks5" ? `socks5://${host}` : `http://${host}`;
+        } else {
+          proxyUrl = type === "socks5"
+            ? `socks5://${text}@${host}`
+            : `http://${text}@${host}`;
+        }
+
+        await send(msg, `⏳ جاري الفحص...`);
+        await send(msg, await runProxyCheck(proxyUrl));
+        return;
+      }
+    }
 
     // 1. Crypto conversion: "5 usdt to ltc"
     const convMatch = text.match(CONVERT_RE);
