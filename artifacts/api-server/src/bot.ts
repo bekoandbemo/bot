@@ -94,70 +94,60 @@ async function checkProxy(rawInput: string): Promise<string> {
   }
 }
 
-// ─── Coin map ─────────────────────────────────────────────────────────────────
+// ─── Coin map (Binance symbols) ───────────────────────────────────────────────
 
-const COIN_IDS: Record<string, string> = {
-  btc: "bitcoin",
-  eth: "ethereum",
-  bnb: "binancecoin",
-  sol: "solana",
-  ada: "cardano",
-  xrp: "ripple",
-  doge: "dogecoin",
-  dot: "polkadot",
-  matic: "matic-network",
-  avax: "avalanche-2",
-  link: "chainlink",
-  ltc: "litecoin",
-  shib: "shiba-inu",
-  uni: "uniswap",
-  atom: "cosmos",
-  trx: "tron",
-  usdt: "tether",
-  usdc: "usd-coin",
-  busd: "binance-usd",
-  dai: "dai",
-  near: "near",
-  apt: "aptos",
-  arb: "arbitrum",
-  op: "optimism",
-  inj: "injective-protocol",
-  ton: "the-open-network",
-  fil: "filecoin",
-  hbar: "hedera-hashgraph",
-  xlm: "stellar",
-  icp: "internet-computer",
-  bitcoin: "bitcoin",
-  ethereum: "ethereum",
-  solana: "solana",
-  cardano: "cardano",
-  ripple: "ripple",
-  dogecoin: "dogecoin",
-  litecoin: "litecoin",
-  tether: "tether",
+const STABLECOINS = new Set([
+  "usdt", "usdc", "busd", "dai", "tether", "usd-coin", "binance-usd",
+]);
+
+const COIN_SYMBOLS: Record<string, string> = {
+  btc: "BTCUSDT", bitcoin: "BTCUSDT",
+  eth: "ETHUSDT", ethereum: "ETHUSDT",
+  bnb: "BNBUSDT",
+  sol: "SOLUSDT", solana: "SOLUSDT",
+  ada: "ADAUSDT", cardano: "ADAUSDT",
+  xrp: "XRPUSDT", ripple: "XRPUSDT",
+  doge: "DOGEUSDT", dogecoin: "DOGEUSDT",
+  dot: "DOTUSDT",
+  matic: "MATICUSDT",
+  avax: "AVAXUSDT",
+  link: "LINKUSDT",
+  ltc: "LTCUSDT", litecoin: "LTCUSDT",
+  shib: "SHIBUSDT",
+  uni: "UNIUSDT",
+  atom: "ATOMUSDT",
+  trx: "TRXUSDT",
+  near: "NEARUSDT",
+  apt: "APTUSDT",
+  arb: "ARBUSDT",
+  op: "OPUSDT",
+  inj: "INJUSDT",
+  ton: "TONUSDT",
+  fil: "FILUSDT",
+  hbar: "HBARUSDT",
+  xlm: "XLMUSDT",
+  icp: "ICPUSDT",
 };
 
 function resolveCoin(raw: string): string | null {
-  return COIN_IDS[raw.toLowerCase().trim()] ?? null;
+  const lower = raw.toLowerCase().trim();
+  if (STABLECOINS.has(lower)) return "STABLE";
+  return COIN_SYMBOLS[lower] ?? null;
 }
 
-// ─── Fetch USD prices ─────────────────────────────────────────────────────────
+// ─── Fetch USD price (Binance) ────────────────────────────────────────────────
 
-async function fetchUsdPrices(
-  ids: string[]
-): Promise<Record<string, number> | null> {
+async function fetchUsdPrice(symbol: string): Promise<number | null> {
+  if (symbol === "STABLE") return 1;
   try {
     const res = await fetch(
-      `https://api.coingecko.com/api/v3/simple/price?ids=${ids.join(",")}&vs_currencies=usd`,
+      `https://api.binance.com/api/v3/ticker/price?symbol=${symbol}`,
       { signal: AbortSignal.timeout(8000) }
     );
     if (!res.ok) return null;
-    const data = (await res.json()) as Record<string, { usd: number }>;
-    const out: Record<string, number> = {};
-    for (const id of ids) {
-      if (data[id]?.usd) out[id] = data[id].usd;
-    }
-    return out;
+    const data = (await res.json()) as { price: string };
+    const price = parseFloat(data.price);
+    return isNaN(price) ? null : price;
   } catch {
     return null;
   }
@@ -191,19 +181,18 @@ async function fetchFiatRates(): Promise<FiatRates | null> {
 const FIAT_PRICE_RE = /^([\d.,]+)\s+([a-zA-Z]+)$/i;
 
 async function cryptoToFiat(amount: number, coinRaw: string): Promise<string> {
-  const coinId = resolveCoin(coinRaw);
-  if (!coinId) return ""; // unknown coin → fall through
+  const symbol = resolveCoin(coinRaw);
+  if (!symbol) return ""; // unknown coin → fall through
 
-  const [prices, fiat] = await Promise.all([
-    fetchUsdPrices([coinId]),
+  const [usdPrice, fiat] = await Promise.all([
+    fetchUsdPrice(symbol),
     fetchFiatRates(),
   ]);
 
-  if (!prices || !prices[coinId]) {
+  if (usdPrice === null) {
     return `⚠️ ${b("لم أجد سعر")} ${code(coinRaw.toUpperCase())}. حاول مرة أخرى.`;
   }
 
-  const usdPrice = prices[coinId]!;
   const totalUsd = amount * usdPrice;
   const sym = coinRaw.toUpperCase();
 
@@ -236,27 +225,22 @@ async function convertCrypto(
   fromRaw: string,
   toRaw: string
 ): Promise<string> {
-  const fromId = resolveCoin(fromRaw);
-  const toId = resolveCoin(toRaw);
+  const fromSymbol = resolveCoin(fromRaw);
+  const toSymbol = resolveCoin(toRaw);
 
-  if (!fromId)
+  if (!fromSymbol)
     return `⚠️ ${b("عملة غير معروفة:")} ${code(fromRaw.toUpperCase())}`;
-  if (!toId)
+  if (!toSymbol)
     return `⚠️ ${b("عملة غير معروفة:")} ${code(toRaw.toUpperCase())}`;
 
-  const prices = await fetchUsdPrices(
-    fromId === toId ? [fromId] : [fromId, toId]
-  );
+  const [priceFrom, priceTo] = await Promise.all([
+    fetchUsdPrice(fromSymbol),
+    fetchUsdPrice(toSymbol),
+  ]);
 
-  if (!prices)
-    return "⚠️ تعذّر الاتصال بخادم الأسعار. حاول مرة أخرى بعد لحظات.";
-
-  const priceFrom = prices[fromId];
-  const priceTo = prices[toId];
-
-  if (!priceFrom)
+  if (priceFrom === null)
     return `⚠️ لم يتم العثور على سعر ${code(fromRaw.toUpperCase())}`;
-  if (!priceTo)
+  if (priceTo === null)
     return `⚠️ لم يتم العثور على سعر ${code(toRaw.toUpperCase())}`;
 
   const amountUsd = amount * priceFrom;
