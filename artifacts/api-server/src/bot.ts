@@ -260,10 +260,12 @@ async function convertCrypto(
 // ─── Calculator ───────────────────────────────────────────────────────────────
 
 const MATH_RE = /^[\d+\-*/().^%\s,]+$/;
+const HAS_OPERATOR = /[+\-*/^%]/;
 
 function calculate(expression: string): string | null {
   const clean = expression.trim();
   if (!MATH_RE.test(clean)) return null;
+  if (!HAS_OPERATOR.test(clean)) return null;
   try {
     const result = math.evaluate(clean);
     if (result === undefined || result === null) return null;
