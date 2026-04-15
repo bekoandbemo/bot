@@ -24,5 +24,9 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
 
-  startBot();
+  if (process.env["ENABLE_BOT"] === "true") {
+    startBot();
+  } else {
+    logger.info("Bot disabled — set ENABLE_BOT=true to enable");
+  }
 });
