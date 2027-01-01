@@ -15,7 +15,9 @@ const port = Number(rawPort);
 if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
-
+app.get("/health", (_req, res) => {
+  res.status(200).send("OK");
+});
 app.listen(port, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");
